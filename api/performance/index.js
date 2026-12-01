@@ -5,8 +5,10 @@ const dayjs = require('dayjs');
 
 /**
  * @route GET /api/performance/consultants-performance-by-office
- * @desc Get consultants performance for all offices (or a single office when office_id is provided)
- * @query {string} [office_id] - Optional office ID. When omitted, results are returned for all offices.
+ * @desc Get consultants performance for all offices (or filtered by office/province/district)
+ * @query {string} [office_id] - Optional office ID.
+ * @query {string} [province_id] - Optional province ID. When provided, loops offices in that province.
+ * @query {string} [district_id] - Optional district ID. When provided, loops offices in that district.
  * @query {string} [start_date] - Optional start date (YYYY-MM-DD)
  * @query {string} [end_date] - Optional end date (YYYY-MM-DD)
  * @access Public
@@ -14,15 +16,28 @@ const dayjs = require('dayjs');
 router.get('/consultants-performance-by-office', async (req, res) => {
   try {
 
-    const { office_id, start_date, end_date } = req.query;
+    const { office_id, province_id, district_id, start_date, end_date } = req.query;
 
-    // 1. GET ALL OFFICES (filtered by office_id when provided)
+    // 1. GET ALL OFFICES (filtered by office_id, district_id, or province_id when provided)
     let officesQuery = 'SELECT id, name FROM offices';
-    let officesParams = [];
+    const officesParams = [];
+    const officesWhere = [];
 
     if (office_id) {
-      officesQuery += ' WHERE id = ?';
-      officesParams = [office_id];
+      officesWhere.push('id = ?');
+      officesParams.push(office_id);
+    }
+    if (district_id) {
+      officesWhere.push('district_id = ?');
+      officesParams.push(district_id);
+    }
+    if (province_id) {
+      officesWhere.push('province_id = ?');
+      officesParams.push(province_id);
+    }
+
+    if (officesWhere.length > 0) {
+      officesQuery += ' WHERE ' + officesWhere.join(' AND ');
     }
 
     const [offices] = await pool.query(officesQuery, officesParams);
