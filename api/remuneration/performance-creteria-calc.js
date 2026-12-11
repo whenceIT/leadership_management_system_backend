@@ -25,6 +25,18 @@ function getCirclePeriod(start_date, end_date) {
 }
 
 /**
+ * Get the last 3 months date range.
+ * From 3 months ago to today.
+ * @returns {{startDate: string, endDate: string}}
+ */
+function getLastThreeMonths() {
+  const today = dayjs();
+  const startDate = today.subtract(3, "month").format("YYYY-MM-DD");
+  const endDate = today.format("YYYY-MM-DD");
+  return { startDate, endDate };
+}
+
+/**
  * Sum collected amount for a set of loan_ids within a date range.
  * Mirrors the total_collected logic in api/performance/index.js:
  *   repayment + reloan_payment   -> balance_bf
@@ -199,12 +211,11 @@ async function recoveriescoordinatorTotalCollected(startDate, endDate) {
  *   advance_transactions.amount_paid +
  *   setup_debt_transactions.amount +
  *   deposits.amount
- * Filtered within the circle period. Institution-wide (no user filter).
- * @param {string} startDate
- * @param {string} endDate
+ * Filtered within the last 3 months. Institution-wide (no user filter).
  * @returns {Promise<number>}
  */
-async function manageradministrationTargetCollected(startDate, endDate) {
+async function manageradministrationTargetCollected() {
+  const { startDate, endDate } = getLastThreeMonths();
   const [loanTxRows] = await pool.query(
     `SELECT COALESCE(SUM(credit), 0) AS total
      FROM loan_transactions
@@ -252,12 +263,11 @@ async function manageradministrationTargetCollected(startDate, endDate) {
  * Value Protected/Enabled (Annual) for Policy Manager.
  * Value protecting/enabling the institution:
  *   Collateral approved value + Branch asset inventory total value + Fleet current value
- * Filtered by created_at within the circle period (or past 12 months for annual targets).
- * @param {string} startDate
- * @param {string} endDate
+ * Filtered by created_at within the last 3 months.
  * @returns {Promise<number>}
  */
-async function policymanagerTargetCollected(startDate, endDate) {
+async function policymanagerTargetCollected() {
+  const { startDate, endDate } = getLastThreeMonths();
   const [collateralRows] = await pool.query(
     `SELECT COALESCE(SUM(approved_value), 0) AS total
      FROM collaterals
@@ -286,16 +296,15 @@ async function policymanagerTargetCollected(startDate, endDate) {
 }
 
 /**
- * Value Protected/Optimized (Annual) for Performance Manager.
+ * Value Protected/Optimized for Performance Manager.
  * Value optimized through risk-mitigation assets:
  *   Collateral approved value + Branch asset inventory total value + Fleet current value
- * Filtered by created_at within the past 12 months (annual target).
+ * Filtered by created_at within the last 3 months.
  * Institution-wide (no user filter).
- * @param {string} startDate
- * @param {string} endDate
  * @returns {Promise<number>}
  */
-async function performancemanagerTargetCollected(startDate, endDate) {
+async function performancemanagerTargetCollected() {
+  const { startDate, endDate } = getLastThreeMonths();
   const [collateralRows] = await pool.query(
     `SELECT COALESCE(SUM(approved_value), 0) AS total
      FROM collaterals
@@ -323,15 +332,6 @@ async function performancemanagerTargetCollected(startDate, endDate) {
   return collateralValue + assetValue + fleetValue;
 }
 
-/**
- * Monthly revenue benchmark for risk manager.
- * Total collected for the entire data (all active consultants, all offices)
- * within the circle period.
- * Default period: 24th of previous month to 24th of current month.
- * @param {string} startDate
- * @param {string} endDate
- * @returns {Promise<number>}
- */
 /**
  * Monthly revenue benchmark for risk manager.
  * Monthly Revenue comes from income-generating tables on closed loans:
@@ -371,6 +371,7 @@ async function riskmanagerTotalCollected(startDate, endDate) {
 
 module.exports = {
   getCirclePeriod,
+  getLastThreeMonths,
   baseTotalOfficeCollected,
   provinceTotalCollected,
   districtTotalCollected,

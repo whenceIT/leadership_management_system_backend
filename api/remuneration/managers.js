@@ -34,7 +34,10 @@ router.get("/", async (req, res) => {
       LEFT JOIN province p ON p.id = o.province_id
       WHERE ru.role_id NOT IN (2, 3)
         AND u.status = 'active'
-        AND u.position_id <> 21
+        AND (
+          u.position_id NOT IN (21, 20, 15, 6, 1, 3, 8, 13, 16, 18, 19, 22, 23)
+          OR u.job_position NOT IN (21, 20, 15, 6, 1, 3, 8, 13, 16, 18, 19, 22, 23)
+        )
       ORDER BY u.created_at DESC
     `;
 

@@ -1,149 +1,101 @@
 # Performance Criteria API
 
-Base path: `GET /api/remuneration/performance-creteria`
+`GET /api/remuneration/performance-creteria` calculates a position-specific performance measure. It returns that measure as `total_collected`; it does **not** compare the result with tier thresholds or calculate salary, allowances, deductions, or bonuses.
 
-Calculates total collected amounts (month's revenue) for remuneration based on the employee's job position. The collection logic mirrors `api/performance/index.js`.
+The route calls the calculation functions in `performance-creteria-calc.js`. The formulas and filters below describe the current implementation.
 
-## Request
-
-```
-GET /api/remuneration/performance-creteria?job_position=branch_manager&office_id=5
-```
-
-### Query parameters
+## Request and period
 
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|
-| `job_position` | string | **Yes** | Position type: `branch_manager`, `province_manager`, `district_manager`, `payroll_manager`, `motor_loans`, `recoveries_coordinator`, `risk_manager`, `manager_administration`, `policy_manager` |
-| `user_id` | string | No | Required for `payroll_manager` and `motor_loans`. Not required for `manager_administration` or `policy_manager` (institution-wide). |
-| `office_id` | string | No | Required for `branch_manager`, `province_manager`, `district_manager` |
-| `start_date` | string | No | Circle start date (`YYYY-MM-DD`). Defaults to 24th of previous month |
-| `end_date` | string | No | Circle end date (`YYYY-MM-DD`). Defaults to 24th of current month |
+| `job_position` | string | Yes | Selects the position calculation listed below |
+| `user_id` | string | For payroll manager and motor loans | Staff member whose loans are included |
+| `office_id` | string | For branch, province, and district managers | Office used to determine the calculation scope |
+| `start_date` | string (`YYYY-MM-DD`) | No | Start of the circle period; used only when both dates are supplied |
+| `end_date` | string (`YYYY-MM-DD`) | No | End of the circle period; used only when both dates are supplied |
 
-### Circle period default
+If either date is missing, both dates default to the 24th of the previous month through the 24th of the current month. Date-range comparisons use inclusive `BETWEEN` or `>=`/`<=` filters. The route passes date-only end values; for columns stored as `DATETIME`, the database may interpret the end bound as midnight at the start of that date.
 
-When `start_date` and `end_date` are omitted:
+`manager_administration` and `policy_manager` ignore supplied dates and use the period from 12 months ago through today. `performance_manager`, despite being described as annual in some earlier documentation, currently uses the circle period because the route does not apply the 12-month override to it.
 
-- **Most positions:** Circle period defaults to 24th of the previous month → 24th of the current month
-- **`manager_administration`, `policy_manager`, and `performance_manager`:** Always filtered by the past **12 months** (from 12 months ago to today), regardless of any passed date params. These are annual targets.
+## Criteria by position
 
----
+### Branch manager (`branch_manager`)
 
-## Position scopes
+Requires `office_id`. Includes loans belonging to active users assigned role ID 3 or 4 in that office. It selects those users' loans by `loan_officer_id` and sums qualifying repayments in the period.
 
-### branch_manager
-Requires `office_id`. Returns total collected for all active consultants in that office.
+### Province manager (`province_manager`)
 
-```
-GET /api/remuneration/performance-creteria?job_position=branch_manager&office_id=5
-```
+Uses the `province_id` of the supplied office, then applies the branch-manager calculation to every office in that province and adds the results. Supply `office_id`: although the route attempts to default a missing value to `67`, assigning to the route's `const` variable throws and the request returns a server error.
 
-### province_manager
-Requires `office_id`. Uses the office's `province_id` to find all offices in the province, then sums `baseTotalOfficeCollected` across each office.
+### District manager (`district_manager`)
 
-```
-GET /api/remuneration/performance-creteria?job_position=province_manager&office_id=5
-```
+Uses the `district_id` of the supplied office, then applies the branch-manager calculation to every office in that district and adds the results.
 
-### district_manager
-Requires `office_id`. Uses the office's `district_id` to find all offices in the district, then sums `baseTotalOfficeCollected` across each office.
+### Payroll manager (`payroll_manager`)
 
-```
-GET /api/remuneration/performance-creteria?job_position=district_manager&office_id=5
-```
+Requires `user_id`. Includes loans with `staff_id = user_id` and `loan_product_id = 1`, then sums their qualifying repayments in the period.
 
-### payroll_manager
-Requires `user_id`. Returns total collected for loans where `loan_product_id = 1` AND `staff_id = user_id`.
+### Motor loans (`motor_loans`)
 
-```
-GET /api/remuneration/performance-creteria?job_position=payroll_manager&user_id=42
-```
+Requires `user_id`. Includes loans with `staff_id = user_id` and `loan_product_id = 0`, then sums their qualifying repayments in the period.
 
-### motor_loans
-Requires `user_id`. Returns total collected for loans where `loan_product_id = 0` AND `staff_id = user_id`.
+### Recoveries coordinator (`recoveries_coordinator`)
 
-```
-GET /api/remuneration/performance-creteria?job_position=motor_loans&user_id=42
-```
+Calculates net recovery value:
 
-### recoveries_coordinator
-No `user_id` or `office_id` required. Returns monthly net recovered (total recovered minus total costs) within the circle period.
+`sum(eligible recovery_payments.amount) - sum(eligible recovery_costs.amount)`
 
-```
-GET /api/remuneration/performance-creteria?job_position=recoveries_coordinator
-```
-### risk_manager
+Eligible payments have `status = 1` and belong to approved cases; the period filter is applied to the **case's `created_at`**, not the payment date. Eligible costs belong to approved cases and are filtered by `recovery_costs.cost_date`. No additional cost-status filter is applied.
 
-No `user_id` or `office_id` required. Returns the Monthly Revenue Benchmark — revenue from closed loans within the circle period. Institution-wide (no user filter).
+### Risk manager (`risk_manager`)
 
-```
-GET /api/remuneration/performance-creteria?job_position=risk_manager
-```
+Calculates institution-wide revenue on loans whose current status is `closed`:
 
-**Monthly Revenue formula:**
+`sum(interest_initial.debit) + sum(specified_due_date_fee.debit)`
 
-| Component | Source Table | Description |
-|-----------|-------------|-------------|
-| Interest income | `loan_transactions` + `loans` | `debit` sum where `transaction_type = 'interest_initial'` and `loans.status = 'closed'` within circle period |
-| Penalty income | `loan_transactions` + `loans` | `debit` sum where `transaction_type = 'specified_due_date_fee'` and `loans.status = 'closed'` within circle period |
+Both components come from `loan_transactions` and are filtered by transaction date within the period. There is no user or office filter.
 
-**Monthly Revenue = Interest income + Penalty income**
+### Manager administration (`manager_administration`)
 
-### manager_administration
-No `user_id` or `office_id` required. Returns the Value Preserved amount — net value actually returned to the institution within the circle period. Institution-wide (no user filter). Defaults to the past 12 months when no date params are passed.
+Calculates institution-wide value preserved by adding these amounts, each filtered using its indicated date field:
 
-```
-GET /api/remuneration/performance-creteria?job_position=manager_administration
-```
+| Source | Amount summed | Date field |
+|--------|---------------|------------|
+| `loan_transactions` | `credit` | `date` |
+| `office_loan_transactions` | `credit` | `created_at` |
+| `advance_transactions` | `amount_paid` | `last_update_date` |
+| `setup_debt_transactions` | `amount` | `transaction_date` |
+| `deposits` | `amount` | `date` |
 
-**Value Preserved formula:**
+Uses the past-12-month period set by the route. No user or office filter is applied.
 
-| Component | Source Table | Description |
-|-----------|-------------|-------------|
-| Credit sum | `loan_transactions` | `credit` sum within circle period |
-| Credit sum | `office_loan_transactions` | `credit` sum within circle period |
-| Advance recoveries | `advance_transactions` | `amount_paid` sum within circle period |
-| Setup debt | `setup_debt_transactions` | `amount` sum within circle period |
-| Deposits | `deposits` | `amount` sum within circle period |
+### Policy manager (`policy_manager`)
 
-**Value Preserved = loan_transactions.credit + office_loan_transactions.credit + advance_transactions.amount_paid + setup_debt_transactions.amount + deposits.amount**
+Calculates institution-wide protected/enabled value:
 
-### policy_manager
-No `user_id` or `office_id` required. Returns the Value Protected/Enabled amount — value protecting/enabling the institution (point-in-time, no period filter). Institution-wide (no user filter).
+`sum(collaterals.approved_value) + sum(branch_asset_inventories.total_value) + sum(fleets.current_value)`
 
-```
-GET /api/remuneration/performance-creteria?job_position=policy_manager
-```
+Each table is filtered by its `created_at` within the past 12 months. No user or office filter is applied.
 
-**Value Protected/Enabled formula:**
+### Performance manager (`performance_manager`)
 
-| Component | Source Table | Description |
-|-----------|-------------|-------------|
-| Collateral approved value | `collaterals` | `approved_value` sum within circle period |
-| Branch asset inventory total value | `branch_asset_inventories` | `total_value` sum within circle period |
-| Fleet current value | `fleets` | `current_value` sum within circle period |
+Uses the same value formula and sources as the policy manager, but filters each table's `created_at` using the circle period (24th-to-24th by default), not the past 12 months. No user or office filter is applied.
 
-**Value Protected/Enabled = Collateral approved value + Branch asset inventory total value + Fleet current value**
+## Shared repayment calculation
 
-### performance_manager
+The branch, province, district, payroll, and motor-loan calculations sum `loan_transactions` for their selected loans within the period. Only rows with `transaction_type = 'repayment'` contribute:
 
-No `user_id` or `office_id` required. Returns the Value Protected/Optimized (Annual) amount — value optimized through the loan portfolio within the past 12 months (annual target). Institution-wide (no user filter). Always filtered by the past 12 months regardless of any passed date params.
+| `payment_apply_to` | Amount added |
+|--------------------|--------------|
+| `reloan_payment` | `balance_bf` |
+| `full_payment` | `credit` |
+| `part_payment` | `credit` |
+| Any other value | `0` |
 
-```
-GET /api/remuneration/performance-creteria?job_position=performance_manager
-```
+For branch, province, and district scopes, a consultant's loan is selected by `loan_officer_id`; the loan query itself does not filter loan status. For payroll and motor loans, selection is by `staff_id` and product ID as described above.
 
-**Value Protected/Optimized formula:**
-
-| Component | Source Table | Description |
-|-----------|-------------|-------------|
-| Collateral approved value | `collaterals` | `approved_value` sum within past 12 months |
-| Branch asset inventory total value | `branch_asset_inventories` | `total_value` sum within past 12 months |
-| Fleet current value | `fleets` | `current_value` sum within past 12 months |
-
-**Value Protected/Optimized = Collateral approved value + Branch asset inventory total value + Fleet current value**
-
----
+## Response
 
 ```json
 {
@@ -165,47 +117,17 @@ GET /api/remuneration/performance-creteria?job_position=performance_manager
 }
 ```
 
-### Response fields
-
-| Field | Type | Description |
-|-------|------|-------------|
-| `job_position` | string | The position type requested |
-| `user_id` | string\|null | The user_id passed (for payroll/motor positions) |
-| `office_id` | string\|null | The office_id passed (for office/province/district positions) |
-| `period.start_date` | string | Circle start date used |
-| `period.end_date` | string | Circle end date used |
-| `total_collected` | number | Total collected amount (2 decimals) |
-| `detail` | object | Scope details used for the calculation |
-
----
-
-## How `total_collected` is derived
-
-Matches the logic in `api/performance/index.js`:
-
-| Transaction type | Payment apply to | Amount used |
-|------------------|------------------|-------------|
-| `repayment` | `reloan_payment` | `balance_bf` |
-| `repayment` | `full_payment` | `credit` |
-| `repayment` | `part_payment` | `credit` |
-
-Summed across all consultant loans in scope for the circle period.
-
----
+`total_collected` is rounded to two decimal places. Its meaning depends on the position: it may be repayment collections, net recoveries, revenue, or an institution-wide asset/value sum. `detail` identifies the scope used by the route.
 
 ## Errors
 
-| Status | Body | Meaning |
-|--------|------|---------|
-| 400 | `{ "success": false, "error": "..." }` | Missing required parameter or unknown `job_position` |
-| 404 | `{ "success": false, "error": "Office not found" }` | `office_id` does not exist |
-| 500 | `{ "success": false, "error": "..." }` | Server error |
+| Status | Meaning |
+|--------|---------|
+| 400 | Missing required parameter or unknown `job_position` |
+| 404 | The office supplied to resolve a province or district does not exist |
+| 500 | Calculation failed |
 
----
+## Implementation files
 
-## Files
-
-- `api/remuneration/performance-creteria.js` — route handler
-- `api/remuneration/performance-creteria-calc.js` — calculation functions (`getCirclePeriod`, `baseTotalOfficeCollected`, `provinceTotalCollected`, `districtTotalCollected`, `payrollmanagerTotalCollected`, `motorloansTotalCollected`, `recoveriescoordinatorTotalCollected`, `riskmanagerTotalCollected`, `manageradministrationTargetCollected`, `policymanagerTargetCollected`)
-
-Mounted in `index.js` at `app.use('/api/remuneration/performance-creteria', ...)`.
+- `performance-creteria.js` — request validation, position selection, date selection, and response.
+- `performance-creteria-calc.js` — period helper and position calculation queries.
