@@ -16,24 +16,25 @@ const dayjs = require('dayjs');
 router.get('/consultants-performance-by-office', async (req, res) => {
   try {
 
-    const { office_id, province_id, district_id, position, start_date, end_date } = req.query;
+    const { office_id, province_id, district_id, start_date, end_date } = req.query;
 
-    // 1. GET ALL OFFICES (filtered by position)
+    // 1. GET ALL OFFICES (filtered by office_id, district_id, or province_id when provided)
     let officesQuery = 'SELECT id, name FROM offices';
     const officesParams = [];
     const officesWhere = [];
 
-    if (position === 'branch' && office_id) {
+    if (office_id) {
       officesWhere.push('id = ?');
       officesParams.push(office_id);
-    } else if (position === 'district' && district_id) {
+    }
+    if (district_id) {
       officesWhere.push('district_id = ?');
       officesParams.push(district_id);
-    } else if (position === 'province' && province_id) {
+    }
+    if (province_id) {
       officesWhere.push('province_id = ?');
       officesParams.push(province_id);
     }
-    // position === 'institution' fetches all offices (no filter)
 
     if (officesWhere.length > 0) {
       officesQuery += ' WHERE ' + officesWhere.join(' AND ');
