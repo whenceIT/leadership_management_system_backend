@@ -108,4 +108,51 @@ router.get("/", async (req, res) => {
   }
 });
 
+router.put("/:id", async (req, res) => {
+  try {
+    const { id } = req.params;
+    const { status, actor, reason } = req.body;
+
+    const [rows] = await pool.query("SELECT * FROM remuneration_statements WHERE id = ?", [id]);
+    if (!rows.length) {
+      return res.status(404).json({ success: false, error: "Statement not found" });
+    }
+
+    const validStatuses = ["draft", "pending_approval", "approved", "rejected", "finalised"];
+    if (!status || !validStatuses.includes(status)) {
+      return res.status(400).json({ success: false, error: "Invalid status" });
+    }
+
+    if (status === "rejected" && !reason) {
+      return res.status(400).json({ success: false, error: "Reason required when rejecting" });
+    }
+
+    const update = { status };
+    const params = [status];
+    if (status === "approved") {
+      update.approved_by = actor || null;
+      update.approved_at = "NOW()";
+    } else if (status === "rejected") {
+      update.rejection_reason = reason || null;
+      update.approved_by = null;
+      update.approved_at = null;
+    }
+
+    const sets = Object.keys(update).map(k => (k === "approved_at" ? `${k}=NOW()` : `${k}=?`));
+    const finalParams = Object.values(update).filter(v => v !== "NOW()");
+    finalParams.push(id);
+
+    await pool.query(
+      `UPDATE remuneration_statements SET ${sets.join(", ")} WHERE id = ?`,
+      finalParams
+    );
+
+    const [updated] = await pool.query("SELECT * FROM remuneration_statements WHERE id = ?", [id]);
+    res.json(shape(updated[0]));
+  } catch (error) {
+    console.error("Error updating statement:", error);
+    res.status(500).json({ success: false, error: "Failed to update statement", message: error.message });
+  }
+});
+
 module.exports = router;
