@@ -2,18 +2,47 @@ const express = require("express");
 const router = express.Router();
 const pool = require("../../db");
 
+function shape(row) {
+  let performance = null;
+  try { performance = row.performance ? JSON.parse(row.performance) : null; } catch (e) {}
+  return {
+    id: row.id,
+    status: row.status,
+    managerName: `${row.first_name} ${row.last_name}`.trim(),
+    roleName: row.role_name || null,
+    scopeLabel: row.scope_label || null,
+    period: row.period,
+    qualification: {
+      tier: row.tier,
+      label: row.tier != null ? `Tier ${row.tier}` : null,
+      reason: row.judgement || null,
+      achievementPct: performance && performance.value ? null : null,
+      status: row.status
+    },
+    grossPay: row.gross_pay != null ? Number(row.gross_pay) : null,
+    netCashPay: row.net_cash_pay != null ? Number(row.net_cash_pay) : null,
+    totalCompanyCost: row.total_company_cost != null ? Number(row.total_company_cost) : null,
+    createdBy: row.created_by,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+    approvedBy: row.approved_by || null,
+    approvedAt: row.approved_at || null,
+    rejectionReason: row.rejection_reason || null
+  };
+}
+
 router.post("/", async (req, res) => {
   try {
     const {
-      managerId, id: bodyId, first_name, last_name, period,
-      performance, previousTier, statutory, status, createdBy, scopeLabel
+      id, managerId, first_name, last_name, period,
+      measuredRevenue, tier, grossPay, netCashPay, totalCompanyCost, judgement,
+      performance, previousTier, statutory, status, createdBy, scopeLabel, roleName
     } = req.body;
 
     if (!managerId || !first_name || !last_name || !period || !status) {
       return res.status(400).json({ success: false, error: "Missing required fields" });
     }
-
-    const mgrId = managerId || bodyId;
+    const mgrId = managerId || id;
 
     const [existing] = await pool.query(
       "SELECT * FROM remuneration_statements WHERE manager_id = ? AND period = ?",
@@ -22,31 +51,32 @@ router.post("/", async (req, res) => {
 
     const performanceJson = performance ? JSON.stringify(performance) : null;
     const statutoryJson = statutory ? JSON.stringify(statutory) : null;
-    const payloadJson = JSON.stringify(req.body);
 
     if (existing.length > 0) {
       const row = existing[0];
       const keepStatus = ["approved", "finalised"].includes(row.status) ? row.status : (status || row.status);
       await pool.query(
         `UPDATE remuneration_statements SET
-          first_name=?, last_name=?, performance=?, previous_tier=?, statutory=?,
-          status=?, created_by=COALESCE(?, created_by), scope_label=COALESCE(?, scope_label),
-          payload=?, updated_at=NOW() WHERE id=?`,
-        [first_name, last_name, performanceJson, previousTier ?? null, statutoryJson,
-         keepStatus, createdBy || null, scopeLabel || null, payloadJson, row.id]
+          first_name=?, last_name=?, role_name=?, scope_label=?, measured_revenue=?, tier=?, gross_pay=?, net_cash_pay=?, total_company_cost=?, judgement=?,
+          performance=?, previous_tier=?, statutory=?, status=?, created_by=COALESCE(?, created_by), updated_at=NOW() WHERE id=?`,
+        [first_name, last_name, roleName || row.role_name, scopeLabel || row.scope_label,
+         measuredRevenue ?? null, tier ?? null, grossPay ?? null, netCashPay ?? null, totalCompanyCost ?? null, judgement || null,
+         performanceJson, previousTier ?? null, statutoryJson, keepStatus, createdBy || null, row.id]
       );
       const [rows] = await pool.query("SELECT * FROM remuneration_statements WHERE id = ?", [row.id]);
-      return res.json(rows[0]);
+      return res.json(shape(rows[0]));
     }
 
     const [result] = await pool.query(
       `INSERT INTO remuneration_statements
-       (manager_id, first_name, last_name, period, performance, previous_tier, statutory, status, created_by, scope_label, payload, created_at, updated_at)
-       VALUES (?,?,?,?,?,?,?,?,?,?,?,NOW(),NOW())`,
-      [mgrId, first_name, last_name, period, performanceJson, previousTier ?? null, statutoryJson, status, createdBy || null, scopeLabel || null, payloadJson]
+       (manager_id, first_name, last_name, role_name, scope_label, period, measured_revenue, tier, gross_pay, net_cash_pay, total_company_cost, judgement, performance, previous_tier, statutory, status, created_by, created_at, updated_at)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,NOW(),NOW())`,
+      [mgrId, first_name, last_name, roleName || null, scopeLabel || null, period,
+       measuredRevenue ?? null, tier ?? null, grossPay ?? null, netCashPay ?? null, totalCompanyCost ?? null, judgement || null,
+       performanceJson, previousTier ?? null, statutoryJson, status, createdBy || null]
     );
     const [rows] = await pool.query("SELECT * FROM remuneration_statements WHERE id = ?", [result.insertId]);
-    res.status(200).json(rows[0]);
+    res.status(200).json(shape(rows[0]));
   } catch (error) {
     console.error("Error saving statement:", error);
     res.status(500).json({ success: false, error: "Failed to save statement", message: error.message });
@@ -71,7 +101,7 @@ router.get("/", async (req, res) => {
       else if (r.status === "finalised") counts.finalised++;
     });
 
-    res.json({ statements: rows, counts });
+    res.json({ statements: rows.map(shape), counts });
   } catch (error) {
     console.error("Error listing statements:", error);
     res.status(500).json({ success: false, error: "Failed to list statements", message: error.message });
@@ -79,3 +109,5 @@ router.get("/", async (req, res) => {
 });
 
 module.exports = router;
+EOF
+filePath: C:\xampp\htdocs\smart-backend\api\remuneration\statements.js
