@@ -109,5 +109,3 @@ router.get("/", async (req, res) => {
 });
 
 module.exports = router;
-EOF
-filePath: C:\xampp\htdocs\smart-backend\api\remuneration\statements.js
