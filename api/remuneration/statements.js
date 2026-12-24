@@ -155,4 +155,56 @@ router.put("/:id", async (req, res) => {
   }
 });
 
+// Returns the province_id the manager belongs to (via their office).
+async function findUserProvince(managerId) {
+  if (!managerId) return null;
+  const numericId = String(managerId).replace(/^staff-/, "");
+  try {
+    const [rows] = await pool.query(
+      `SELECT o.province_id
+       FROM users u
+       JOIN offices o ON o.id = u.office_id
+       WHERE u.id = ?`,
+      [numericId]
+    );
+    return rows.length ? rows[0].province_id : null;
+  } catch (error) {
+    console.error("Error fetching province for manager:", error);
+    return null;
+  }
+}
+
+// Get statements filtered by province_id (based on the manager's office province)
+router.get("/province/:province_id", async (req, res) => {
+  try {
+    const { province_id } = req.params;
+    const { period, status } = req.query;
+
+    const [rows] = await pool.query("SELECT * FROM remuneration_statements ORDER BY created_at DESC");
+    const statements = [];
+
+    for (const row of rows) {
+      const managerProvince = await findUserProvince(row.manager_id);
+      if (managerProvince != null && String(managerProvince) === String(province_id)) {
+        if (period && row.period !== period) continue;
+        if (status && row.status !== status) continue;
+        statements.push(row);
+      }
+    }
+
+    const counts = { total: statements.length, pendingApproval: 0, approved: 0, rejected: 0, finalised: 0 };
+    statements.forEach(r => {
+      if (r.status === "pending_approval") counts.pendingApproval++;
+      else if (r.status === "approved") counts.approved++;
+      else if (r.status === "rejected") counts.rejected++;
+      else if (r.status === "finalised") counts.finalised++;
+    });
+
+    res.json({ statements: statements.map(shape), counts });
+  } catch (error) {
+    console.error("Error listing statements by province:", error);
+    res.status(500).json({ success: false, error: "Failed to list statements by province", message: error.message });
+  }
+});
+
 module.exports = router;
